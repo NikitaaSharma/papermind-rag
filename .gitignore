@@ -1,0 +1,22 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Environment
+.env
+
+# Generated data
+storage/
+
+# Node
+frontend/node_modules/
+frontend/dist/
+
+# Editors
+.vscode/
+.idea/
+
+# Data files
+*.pdf

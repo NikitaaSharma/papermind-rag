@@ -1,0 +1,9 @@
+[project]
+name = "papermind-rag"
+version = "0.1.0"
+description = "FastAPI backend for PaperMind, a hybrid-search RAG research assistant"
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

@@ -1,0 +1,7 @@
+ipykernel
+langchain==0.2.11
+langchain-community==0.2.10
+langchain-experimental==0.0.62
+langchain-ollama
+pypdf==4.2.0
+chromadb==0.4.24

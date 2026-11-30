@@ -1,0 +1,13 @@
+fastapi
+uvicorn[standard]
+pydantic-settings
+langchain==0.2.11
+langchain-community==0.2.10
+langchain-text-splitters==0.2.4
+langchain-ollama
+chromadb==0.5.23
+pypdf==4.2.0
+rank-bm25
+pytest
+httpx
+langchain-chroma==0.1.2
