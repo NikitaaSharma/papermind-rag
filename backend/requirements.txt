@@ -1,4 +1,5 @@
 fastapi
+python-multipart
 uvicorn[standard]
 pydantic-settings
 langchain==0.2.11

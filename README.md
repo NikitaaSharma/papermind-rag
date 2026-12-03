@@ -1,6 +1,6 @@
 # PaperMind — Technical Research Assistant
 
-PaperMind is a local retrieval-augmented generation (RAG) application for asking questions about technical papers and research documents. It combines a FastAPI backend, Ollama models, a persistent Chroma vector store, and a small React interface.
+PaperMind is a local retrieval-augmented generation (RAG) application for asking questions about technical papers and research documents. Upload a PDF in the React interface, let the backend index it, then ask questions grounded in the indexed papers. The stack combines FastAPI, Ollama models, a persistent Chroma vector store, and React.
 
 This repository is also a learning project: its code is intentionally split into ingestion, retrieval, and generation so each part of a RAG pipeline can be studied independently. The current pipeline is a working first version, not a fully hybrid search system. The implementation notes below distinguish what works today from ideas that are not wired in yet.
 
@@ -28,6 +28,7 @@ In RAG, the language model does not need to memorize the contents of the documen
 
 | Stage | Implemented behavior |
 | --- | --- |
+| Upload | Accepts one PDF at a time (up to 25 MB), saves it under `data/`, and starts indexing. |
 | Document loading | Recursively discovers files under `data/`, but currently processes PDF files only. |
 | Text extraction | Uses `PyPDFLoader` to extract text page by page. OCR is not implemented. |
 | Chunking | Uses `RecursiveCharacterTextSplitter` with a 1,000-character chunk size and 200-character overlap. |
@@ -36,7 +37,7 @@ In RAG, the language model does not need to memorize the contents of the documen
 | BM25 / hybrid search | Not implemented yet. The API accepts a `retriever` value, but retrieval currently ignores it and always performs vector search. |
 | Reranking | Not implemented yet. |
 | Answer generation | Uses Ollama's `mistral` by default, with a prompt that asks it to answer from the supplied context and acknowledge when context is insufficient. |
-| Interface | React form that submits a question and displays the returned answer and citations. Ingestion is started separately through the API. |
+| Interface | React interface for uploading and indexing PDFs, asking questions, and viewing grounded answers with citations. |
 
 ## Repository layout
 
@@ -110,20 +111,22 @@ Put PDF files (including PDFs in subdirectories) in `data/`. The folder and its 
 Start FastAPI from the repository root:
 
 ```bash
-.venv/bin/uvicorn --app-dir backend app.main:app --reload --port 8000
+.venv/bin/python -m uvicorn --app-dir backend app.main:app --reload --port 8000
 ```
 
 The API is available at `http://localhost:8000`; interactive OpenAPI documentation is at `http://localhost:8000/docs`.
 
-### 3. Build the document index
+### 3. Upload and index a paper
 
-In a second terminal, call the ingestion endpoint after adding PDFs:
+In the app, choose a PDF in the **Add a technical paper** section and select **Upload & index**. The backend saves the file under `data/` and rebuilds the Chroma collection from all readable PDFs in that directory. The upload response reports the indexed file and aggregate page/chunk counts. This is a full rebuild rather than an incremental update, so it can take a little time as the library grows.
+
+You can also put PDFs directly in `data/` and trigger ingestion manually:
 
 ```bash
 curl -X POST http://localhost:8000/api/ingest
 ```
 
-The response reports how many PDFs were found and loaded, how many pages were extracted, and how many chunks were indexed. Ingestion is a full rebuild: when readable PDF pages are found, the existing `rag_documents` collection is deleted and recreated from the PDFs currently in `data/`. It is not incremental, so run it again after changing the source documents.
+The response reports how many PDFs were found and loaded, how many pages were extracted, and how many chunks were indexed. When readable PDF pages are found, the existing `rag_documents` collection is deleted and recreated from the PDFs currently in `data/`.
 
 ### 4. Start the frontend
 
@@ -135,7 +138,7 @@ npm ci
 npm run dev
 ```
 
-Open `http://localhost:5173`. Vite proxies `/api` requests to the backend at `http://localhost:8000`. The interface submits questions; use the API call above to ingest documents before asking questions.
+Open `http://localhost:5173`. Vite proxies `/api` requests to the backend at `http://localhost:8000`. Upload and index a PDF first, then ask a question in the chat form.
 
 ## How the RAG pipeline works
 
@@ -143,7 +146,7 @@ Open `http://localhost:5173`. Vite proxies `/api` requests to the backend at `ht
 
 Ingestion is the offline preparation step. It converts source files into pieces of text that can be searched later.
 
-1. **Discovery:** the ingestion code recursively scans the configured data directory. Although the discovery helper recognizes `.pdf`, `.txt`, and `.md` extensions, the current ingestion path filters to `.pdf`; text and Markdown files are not processed yet.
+1. **Upload and discovery:** the upload endpoint accepts a single PDF up to 25 MB, validates its extension and PDF header, saves it with a safe filename under the configured data directory, then starts ingestion. Ingestion recursively scans that directory. Although the discovery helper recognizes `.pdf`, `.txt`, and `.md` extensions, the current ingestion path filters to `.pdf`; text and Markdown files are not processed yet.
 2. **Extraction:** `PyPDFLoader` reads each PDF and creates one LangChain `Document` per page. Each document keeps metadata such as its source path, filename, and page index. A PDF that cannot be read is logged and skipped.
 3. **Chunking:** long page text is split into chunks of up to 1,000 characters, with 200 characters of overlap. The recursive splitter tries paragraph breaks first, then line breaks, spaces, and finally individual characters. The overlap helps preserve meaning when a useful passage crosses a chunk boundary.
 4. **Embedding:** Ollama's embedding model converts every chunk into a numeric vector. The vector represents semantic features of the text; similar meanings can be close in vector space even when they do not share the same exact words.
@@ -200,6 +203,19 @@ Example response:
 }
 ```
 
+### `POST /api/upload`
+
+Accepts one PDF as multipart form data in the `file` field. The PDF must be no larger than 25 MB and must have a PDF header. It is saved under the configured data directory, then the backend rebuilds the `rag_documents` collection from all readable PDFs in that directory.
+
+Example request:
+
+```bash
+curl -X POST http://localhost:8000/api/upload \
+  -F "file=@./paper.pdf"
+```
+
+The response includes the stored filename and the aggregate ingestion counts. Since the index is rebuilt from the whole directory, previously uploaded papers remain part of the searchable library.
+
 ### `POST /api/query`
 
 Request:
@@ -239,13 +255,14 @@ From the repository root:
 npm --prefix frontend run build
 ```
 
-The backend tests currently cover the health endpoint and the ingestion endpoint response. They do not call Ollama or build a real Chroma index.
+The backend tests cover the health and ingestion endpoints, plus PDF upload validation, storage, and the indexing call. They do not call Ollama or build a real Chroma index.
 
 ## Troubleshooting
 
 - **Ollama connection refused:** start the Ollama app/service and confirm it is available at `OLLAMA_BASE_URL`. Verify that the configured model names have been pulled.
 - **The query endpoint fails before retrieval:** run `/api/ingest` first so the `rag_documents` collection exists.
 - **Ingestion reports zero loaded PDFs:** confirm the files are under the configured data directory, have a `.pdf` extension, and contain extractable text. Text and Markdown files are not ingested in this version.
+- **Upload says indexing failed:** confirm Ollama is running and both configured models are available. The uploaded PDF remains in `data/`; after fixing the issue, retry indexing with `POST /api/ingest`.
 - **The answer lacks a useful passage:** inspect the retrieved citations and confirm the source PDFs were re-ingested after changes. Retrieval currently returns only five vector matches, with no BM25 fusion or reranking.
 - **Frontend cannot reach the API:** run both development servers and keep the backend on port `8000`; Vite forwards `/api` requests there.
 

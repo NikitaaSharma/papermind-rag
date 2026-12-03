@@ -28,3 +28,7 @@ class IngestionResponse(BaseModel):
     files_loaded: int
     pages_loaded: int
     chunks_created: int
+
+
+class DocumentUploadResponse(IngestionResponse):
+    filename: str
