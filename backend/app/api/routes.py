@@ -164,7 +164,8 @@ def query(request: QuestionRequest) -> AnswerResponse:
             chat_model=settings.chat_model,
             ollama_base_url=settings.ollama_base_url,
         )
-        answer = generator.generate(request.question, documents)
+        history = [(message.role, message.content) for message in request.history]
+        answer = generator.generate(request.question, documents, history=history)
 
         citations = [
             Citation(

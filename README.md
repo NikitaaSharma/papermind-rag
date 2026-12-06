@@ -36,8 +36,8 @@ In RAG, the language model does not need to memorize the contents of the documen
 | Retrieval | Uses Chroma vector similarity search and returns up to five chunks. |
 | BM25 / hybrid search | Not implemented yet. The API accepts a `retriever` value, but retrieval currently ignores it and always performs vector search. |
 | Reranking | Not implemented yet. |
-| Answer generation | Uses Ollama's `mistral` by default, with a prompt that asks it to answer from the supplied context and acknowledge when context is insufficient. |
-| Interface | React interface for uploading and indexing PDFs, asking questions, and viewing grounded answers with citations. |
+| Answer generation | Uses Ollama's `mistral` by default, includes up to eight recent chat messages for follow-up questions, and grounds claims in retrieved context. |
+| Interface | React interface for uploading and indexing PDFs, asking questions, and viewing a conversation thread with grounded answers and citations. Chat history stays in the current page session. |
 
 ## Repository layout
 
@@ -164,9 +164,13 @@ The vector-store score is logged by the backend but is not included in the API r
 
 ### 3. Generation: answering from retrieved context
 
-`GenerationService` formats the retrieved chunks into a prompt that includes each filename, a human-readable page number, and the chunk text. It sends this context and the user's question to the configured Ollama chat model. The prompt instructs the model to use only the supplied context, cite filename and page, and say when the context is insufficient. The model temperature is set to `0` to reduce variation between runs.
+`GenerationService` formats the retrieved chunks into a prompt that includes each filename, a human-readable page number, and the chunk text. It sends this context, the user's question, and up to the eight most recent prior user/assistant messages to the configured Ollama chat model. History helps resolve references in follow-up questions, but prior assistant answers aren't treated as evidence: factual claims must still be supported by the newly retrieved context. The model temperature is set to `0` to reduce variation between runs.
 
 If retrieval returns no chunks, generation is skipped and the backend returns a message saying the documents do not contain enough information. Prompt instructions help ground the answer, but they are not a formal guarantee against model mistakes.
+
+The React app keeps the conversation in page state and sends the previous messages with each query. History is not stored by the backend and is lost when the page is refreshed or a new paper is indexed. Retrieval still searches using the current question alone; it does not yet rewrite follow-up questions from chat history.
+
+This uses explicit, bounded message history with LangChain's `MessagesPlaceholder`, rather than a process-global `ConversationBufferMemory`. Since the API creates a generation service for each request, a server-side buffer would need a per-conversation ID and a separate store to avoid mixing users' chats.
 
 ### 4. Citations: connecting the response to source passages
 
@@ -222,12 +226,16 @@ Request:
 
 ```json
 {
-  "question": "What problem does the paper address?",
-  "retriever": "vector"
+  "question": "Can you explain that further?",
+  "retriever": "vector",
+  "history": [
+    {"role": "user", "content": "What is the paper's main finding?"},
+    {"role": "assistant", "content": "It reports a measurable improvement."}
+  ]
 }
 ```
 
-`question` must contain at least three characters. `retriever` can be `vector`, `bm25`, or `hybrid`; see the implementation note above—at present the value does not change the vector-only search behavior.
+`question` must contain at least three characters. `history` is optional, accepts up to eight prior messages with `user` or `assistant` roles, and each message is limited to 4,000 characters. Requests without history are still valid. `retriever` can be `vector`, `bm25`, or `hybrid`; see the implementation note above—at present the value does not change the vector-only search behavior.
 
 Example response shape:
 
@@ -255,7 +263,7 @@ From the repository root:
 npm --prefix frontend run build
 ```
 
-The backend tests cover the health and ingestion endpoints, plus PDF upload validation, storage, and the indexing call. They do not call Ollama or build a real Chroma index.
+The backend tests cover health and ingestion, PDF upload validation/storage, query history validation and forwarding, and prompt construction. They do not call Ollama or build a real Chroma index.
 
 ## Troubleshooting
 
@@ -277,5 +285,6 @@ The current code provides a base pipeline that can be extended in small, testabl
 5. Evaluate retrieval quality with question-and-source examples before adding a reranker.
 6. Improve citation handling by asking for structured source IDs and validating that cited IDs came from the retrieved context.
 7. Add ingestion controls and clearer loading/error states to the frontend.
+8. Persist named conversations so chat history can be resumed after a page refresh.
 
 These are future improvements, not features currently claimed by the application.

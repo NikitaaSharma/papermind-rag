@@ -9,9 +9,15 @@ class Citation(BaseModel):
     excerpt: str
 
 
+class ConversationMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=4000)
+
+
 class QuestionRequest(BaseModel):
     question: str = Field(min_length=3)
     retriever: Literal["vector", "bm25", "hybrid"] = "hybrid"
+    history: list[ConversationMessage] = Field(default_factory=list, max_length=8)
 
 
 class AnswerResponse(BaseModel):

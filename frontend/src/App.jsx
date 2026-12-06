@@ -7,6 +7,8 @@ const exampleQuestions = [
   'What are the key limitations?',
 ]
 const MAX_PDF_SIZE_BYTES = 25 * 1024 * 1024
+const MAX_HISTORY_MESSAGES = 8
+const MAX_HISTORY_MESSAGE_CHARS = 4000
 
 function BookIcon({ className = '' }) {
   return (
@@ -72,8 +74,7 @@ function UploadIcon({ className = '' }) {
 
 function App() {
   const [question, setQuestion] = useState('')
-  const [answer, setAnswer] = useState('')
-  const [citations, setCitations] = useState([])
+  const [messages, setMessages] = useState([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [selectedFile, setSelectedFile] = useState(null)
@@ -141,8 +142,7 @@ function App() {
       if (fileInputRef.current) {
         fileInputRef.current.value = ''
       }
-      setAnswer('')
-      setCitations([])
+      setMessages([])
       setError('')
     } catch (requestError) {
       setUploadError(
@@ -155,24 +155,47 @@ function App() {
     }
   }
 
+  function clearConversation() {
+    if (loading) {
+      return
+    }
+
+    setMessages([])
+    setQuestion('')
+    setError('')
+  }
+
   async function askQuestion(event) {
     event.preventDefault()
     const submittedQuestion = question.trim()
 
-    if (submittedQuestion.length < 3) {
+    if (loading || submittedQuestion.length < 3) {
       return
     }
 
+    const history = messages
+      .slice(-MAX_HISTORY_MESSAGES)
+      .map(({ role, content }) => ({
+        role,
+        content: content.slice(0, MAX_HISTORY_MESSAGE_CHARS),
+      }))
+
     setLoading(true)
-    setAnswer('')
-    setCitations([])
     setError('')
+    setMessages((currentMessages) => [
+      ...currentMessages,
+      { role: 'user', content: submittedQuestion },
+    ])
 
     try {
       const response = await fetch('/api/query', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ question: submittedQuestion, retriever: 'hybrid' }),
+        body: JSON.stringify({
+          question: submittedQuestion,
+          retriever: 'hybrid',
+          history,
+        }),
       })
 
       if (!response.ok) {
@@ -180,9 +203,17 @@ function App() {
       }
 
       const data = await response.json()
-      setAnswer(data.answer)
-      setCitations(data.citations)
+      setMessages((currentMessages) => [
+        ...currentMessages,
+        {
+          role: 'assistant',
+          content: data.answer,
+          citations: data.citations,
+        },
+      ])
+      setQuestion('')
     } catch (requestError) {
+      setMessages((currentMessages) => currentMessages.slice(0, -1))
       setError(
         requestError instanceof Error
           ? requestError.message
@@ -201,31 +232,23 @@ function App() {
             <BookIcon />
           </span>
           <span className="brand-name">papermind</span>
-          <span className="brand-slash">/</span>
-          <span className="brand-caption">RESEARCH CONSOLE</span>
         </a>
         <div className="workspace-status">
           <span className="status-dot" />
-          <span>LOCAL MODE</span>
-          <span className="status-divider">·</span>
-          <span>OLLAMA</span>
+          <span>Local</span>
         </div>
       </header>
 
       <main className="page-content">
         <section aria-labelledby="page-title" className="page-heading">
           <p className="eyebrow">
-            <span>~/papers</span>
-            <span aria-hidden="true">/</span>
-            <span>ASK YOUR LIBRARY</span>
+            <span>Your research library</span>
           </p>
           <h1 id="page-title">
-            Research,
-            <br />
-            <span>without the noise.</span>
+            Ask your papers.
           </h1>
           <p className="page-description">
-            Upload a paper, ask a question, follow the evidence.
+            Find clear answers grounded in the papers you upload.
           </p>
         </section>
 
@@ -233,7 +256,7 @@ function App() {
           <form className="panel upload-card" onSubmit={uploadPaper}>
             <div className="panel-heading">
               <div>
-                <p className="section-kicker">01 / LIBRARY</p>
+                <p className="section-kicker">YOUR LIBRARY</p>
                 <h2>Upload a technical paper</h2>
               </div>
               <span className="upload-limit">PDF · 25 MB MAX</span>
@@ -296,7 +319,7 @@ function App() {
           <form className="panel question-card" onSubmit={askQuestion}>
             <div className="panel-heading question-heading">
               <div>
-                <p className="section-kicker">02 / CHAT WITH YOUR LIBRARY</p>
+                <p className="section-kicker">ASK A QUESTION</p>
                 <h2>What do you want to know?</h2>
               </div>
               <span className="search-mode">
@@ -333,7 +356,19 @@ function App() {
             </div>
 
             <div className="question-card-footer">
-              <p className="input-hint">Answers include source excerpts.</p>
+              <div className="question-card-hints">
+                <p className="input-hint">Answers include source excerpts.</p>
+                {messages.length > 0 && (
+                  <button
+                    className="new-conversation-button"
+                    disabled={loading}
+                    onClick={clearConversation}
+                    type="button"
+                  >
+                    New conversation
+                  </button>
+                )}
+              </div>
               <button
                 className="submit-button"
                 disabled={loading || question.trim().length < 3}
@@ -349,77 +384,96 @@ function App() {
             </div>
           </form>
 
-          <section aria-live="polite" className="response-area">
-            {loading ? (
-              <div className="panel response-card loading-card">
-                <span aria-hidden="true" className="loading-orbit" />
-                <div>
-                  <p className="section-kicker">RETRIEVAL IN PROGRESS</p>
-                  <h2>Searching your library…</h2>
-                </div>
-              </div>
-            ) : error ? (
-              <div className="panel response-card error-card" role="alert">
-                <span className="error-mark">!</span>
-                <div>
-                  <p className="section-kicker">REQUEST FAILED</p>
-                  <h2>{error}</h2>
-                  <p>Check that the backend is running and the library is indexed.</p>
-                </div>
-              </div>
-            ) : answer ? (
-              <article className="panel response-card answer-card">
-                <div className="answer-heading">
-                  <div>
-                    <p className="section-kicker">03 / RESPONSE</p>
-                    <h2>Answer</h2>
-                  </div>
-                  <span className="answer-source-count">
-                    {String(citations.length).padStart(2, '0')} SOURCES
-                  </span>
-                </div>
-                <p className="answer-copy">{answer}</p>
-                {citations.length > 0 && (
-                  <div className="citation-section">
-                    <p className="citation-heading">// SOURCE EXCERPTS</p>
-                    <div className="citation-list">
-                      {citations.map((citation, index) => (
-                        <article
-                          className="citation-card"
-                          key={`${citation.source}-${citation.page ?? index}`}
-                        >
-                          <div className="citation-meta">
-                            <strong>{citation.source}</strong>
-                            {citation.page !== null && citation.page !== undefined && (
-                              <span className="citation-page">
-                                PAGE {citation.page + 1}
-                              </span>
-                            )}
-                          </div>
-                          <p>{citation.excerpt}</p>
-                        </article>
-                      ))}
+          <section aria-label="Conversation" aria-live="polite" className="response-area">
+            <div className="conversation-thread">
+              {messages.map((message, index) =>
+                message.role === 'user' ? (
+                  <article
+                    className="conversation-user-message"
+                    key={`user-${index}`}
+                  >
+                    <p className="section-kicker">YOU</p>
+                    <p className="conversation-user-copy">{message.content}</p>
+                  </article>
+                ) : (
+                  <article
+                    className="panel response-card answer-card"
+                    key={`assistant-${index}`}
+                  >
+                    <div className="answer-heading">
+                      <div>
+                        <p className="section-kicker">PAPERMIND</p>
+                        <h2>Answer</h2>
+                      </div>
+                      <span className="answer-source-count">
+                        {String(message.citations.length).padStart(2, '0')} SOURCES
+                      </span>
                     </div>
+                    <p className="answer-copy">{message.content}</p>
+                    {message.citations.length > 0 && (
+                      <div className="citation-section">
+                        <p className="citation-heading">// SOURCE EXCERPTS</p>
+                        <div className="citation-list">
+                          {message.citations.map((citation, citationIndex) => (
+                            <article
+                              className="citation-card"
+                              key={`${citation.source}-${citation.page ?? citationIndex}`}
+                            >
+                              <div className="citation-meta">
+                                <strong>{citation.source}</strong>
+                                {citation.page !== null &&
+                                  citation.page !== undefined && (
+                                    <span className="citation-page">
+                                      PAGE {citation.page + 1}
+                                    </span>
+                                  )}
+                              </div>
+                              <p>{citation.excerpt}</p>
+                            </article>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </article>
+                ),
+              )}
+              {loading && (
+                <div className="panel response-card loading-card">
+                  <span aria-hidden="true" className="loading-orbit" />
+                  <div>
+                    <p className="section-kicker">RETRIEVAL IN PROGRESS</p>
+                    <h2>Searching your library…</h2>
                   </div>
-                )}
-              </article>
-            ) : (
-              <div className="panel response-card empty-state">
-                <p className="empty-command">
-                  <span aria-hidden="true">$</span> papermind query
-                </p>
-                <p className="empty-copy">
-                  Upload a PDF, then ask a question to get started.
-                </p>
-              </div>
-            )}
+                </div>
+              )}
+              {error && (
+                <div className="panel response-card error-card" role="alert">
+                  <span className="error-mark">!</span>
+                  <div>
+                    <p className="section-kicker">REQUEST FAILED</p>
+                    <h2>{error}</h2>
+                    <p>Check that the backend is running and the library is indexed.</p>
+                  </div>
+                </div>
+              )}
+              {!messages.length && !loading && !error && (
+                <div className="panel response-card empty-state">
+                  <p className="empty-command">
+                    <span aria-hidden="true">$</span> papermind query
+                  </p>
+                  <p className="empty-copy">
+                    Upload a PDF, then ask a question to get started.
+                  </p>
+                </div>
+              )}
+            </div>
           </section>
         </section>
 
         <footer className="page-footer">
-          <span>LOCAL INFERENCE</span>
-          <span>OLLAMA</span>
-          <span>CHROMA VECTOR STORE</span>
+          <span>Local inference</span>
+          <span>Ollama</span>
+          <span>Chroma vector store</span>
         </footer>
       </main>
     </div>
